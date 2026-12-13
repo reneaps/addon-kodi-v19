@@ -1,0 +1,72 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgctxt "#30001"
+msgid "Lançamentos"
+msgstr "Lançamentos"
+
+msgctxt "#30002"
+msgid "Filmes"
+msgstr "Filmes"
+
+msgctxt "#30003"
+msgid "Séries"
+msgstr "Séries"
+
+msgctxt "#30004"
+msgid "Por Gênero"
+msgstr "Por Gênero"
+
+msgctxt "#30005"
+msgid "Por Áudio"
+msgstr "Por Áudio"
+
+msgctxt "#30006"
+msgid "Top IMDb"
+msgstr "Top IMDb"
+
+msgctxt "#30007"
+msgid "Lançamentos 2026"
+msgstr "Lançamentos 2026"
+
+msgctxt "#30008"
+msgid "Buscar"
+msgstr "Buscar"
+
+msgctxt "#30009"
+msgid "Próxima página »"
+msgstr "Próxima página »"
+
+msgctxt "#30010"
+msgid "Erro ao carregar o site. Verifique sua conexão."
+msgstr "Erro ao carregar o site. Verifique sua conexão."
+
+msgctxt "#30011"
+msgid "Elementum não encontrado. Instale o plugin.video.elementum para reproduzir."
+msgstr "Elementum não encontrado. Instale o plugin.video.elementum para reproduzir."
+
+msgctxt "#30012"
+msgid "Nenhum link de torrent encontrado nesta página."
+msgstr "Nenhum link de torrent encontrado nesta página."
+
+msgctxt "#30030"
+msgid "Marcar como assistido"
+msgstr "Marcar como assistido"
+
+msgctxt "#30031"
+msgid "Desmarcar como assistido"
+msgstr "Desmarcar como assistido"
+
+msgctxt "#30032"
+msgid "Marcado como assistido"
+msgstr "Marcado como assistido"
+
+msgctxt "#30033"
+msgid "Removido dos assistidos"
+msgstr "Removido dos assistidos"
+
+msgctxt "#30020"
+msgid "URL do site Starck Filmes"
+msgstr "URL do site Starck Filmes"

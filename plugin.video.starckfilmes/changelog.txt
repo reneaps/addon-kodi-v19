@@ -1,0 +1,47 @@
+1.0.6
+- Resgate de marcações legadas: versões <= 1.0.4 podiam gravar o
+  watched.json dentro da pasta do addon (o xbmc.translatePath antigo não
+  resolvia para addon_data em alguns Kodi) — arquivo apagado a cada
+  atualização pelo ZIP. A leitura agora mescla também esse caminho legado
+  e migra as marcações para addon_data/plugin.video.starckfilmes/.
+
+1.0.5
+- Correção da migração de assistidos: marcações feitas nas versões 1.0.2/
+  1.0.3 (chave = magnet completo) não apareciam após atualizar. A leitura
+  agora aceita a chave em qualquer formulação (magnet completo, hash btih
+  ou percent-encoded), mescla os caminhos possíveis do watched.json
+  (xbmcvfs.translatePath e xbmc.translatePath) e regrava o arquivo já
+  normalizado pelo hash.
+
+1.0.4
+- Assistido automático: ao terminar de assistir (90% ou mais), o episódio/
+  filme é marcado como assistido automaticamente e a lista é atualizada —
+  não é mais preciso usar "Marcar como assistido" depois de assistir.
+  (A reprodução volta a passar pelo play do addon, com IsPlayable, que
+  entrega o magnet ao Elementum e acompanha o fim do Player.)
+- Chave de episódio/fonte passa a ser o hash btih do magnet (mais estável);
+  marcações antigas com o magnet completo continuam valendo (normalizadas).
+
+1.0.3
+- Correção: o símbolo "✓" virava um retângulo em temas cuja fonte não tem
+  esse glifo. O item assistido agora exibe "[Visto]" (texto puro) no rótulo,
+  mantendo playcount=1 para o tick dos temas. A estrela da nota virou texto
+  "IMDb nota" e a seta de "Próxima página" virou "»", pelo mesmo motivo.
+
+1.0.2
+- Assistidos: menu de contexto (botão direito/clique longo) ganha
+  "Marcar como assistido" / "Desmarcar como assistido" no filme, na série
+  e em cada episódio. O item marcado exibe ✓ no rótulo e playcount=1
+  (tick de assistido dos temas). O estado fica salvo no perfil do addon
+  (addon_data/.../watched.json). Marcar uma qualidade de filme marca o
+  título; a temporada só é marcada quando todos os episódios estão vistos.
+
+1.0.1
+- Correção: os vídeos não tocavam ao clicar (só pelo menu de contexto).
+  Os itens de fontes agora são marcados como playable (IsPlayable) e,
+  com o Elementum presente, apontam direto para
+  plugin://plugin.video.elementum/play?uri=<magnet>, reproduzindo no clique.
+
+1.0.0
+- Versão inicial: catálogo do Starck Filmes (lançamentos, filmes, séries,
+  gêneros, áudio, Top IMDb e busca) com reprodução via Elementum.

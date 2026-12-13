@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <addons>
-<addon id="plugin.video.filmestorrentbrasil" name="FilmesTorrentBrasil" version="3.3.0" provider-name="AddonReneSilva">
+<addon id="plugin.video.filmestorrentbrasil" name="FilmesTorrentBrasil" version="3.3.1" provider-name="AddonReneSilva">
   <requires>
     <import addon="xbmc.python" version="3.0.0"/>
     <import addon="script.module.beautifulsoup4" version="4.3.2"/>
@@ -53,6 +53,27 @@
             <fanart>fanart.jpg</fanart>
         </assets>
 	</extension>
+</addon>
+
+<addon id="plugin.video.starckfilmes" name="Starck Filmes" version="1.0.6" provider-name="Starck Filmes (não oficial)">
+  <requires>
+    <import addon="xbmc.python" version="3.0.0"/>
+    <import addon="plugin.video.elementum" optional="true"/>
+  </requires>
+  <extension point="xbmc.python.pluginsource" library="main.py">
+    <provides>video</provides>
+  </extension>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="pt-BR">Filmes e séries torrent do Starck Filmes, reproduzidos via Elementum.</summary>
+    <description lang="pt-BR">Navegue pelo catálogo do site starckfilmes-v35.com (lançamentos, filmes, séries, gêneros, áudio, Top IMDb e busca), abra a página de detalhes e reproduza o torrent escolhido usando o Elementum (plugin.video.elementum), que deve estar instalado e configurado. Addon pessoal não oficial, sem afiliação com o site ou com o projeto Kodi.</description>
+    <disclaimer lang="pt-BR">Projeto independente feito para uso pessoal. Use apenas conteúdo ao qual você tenha direito de acesso e respeite a legislação aplicável sobre direitos autorais e o uso de redes P2P na sua região.</disclaimer>
+    <platform>all</platform>
+    <license>GPL-3.0-or-later</license>
+    <assets>
+      <icon>icon.png</icon>
+      <fanart>fanart.jpg</fanart>
+    </assets>
+  </extension>
 </addon>
 
 <addon id="service.proxy" name="ProxyLavarta" version="0.0.1" provider-name="AddonReneSilva">
