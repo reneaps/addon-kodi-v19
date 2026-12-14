@@ -16,6 +16,7 @@
 # Atualizado (3.2.9) - 03/10/2026
 # Atualizado (3.3.0) - 28/10/2026
 # Atualizado (3.3.1) - 13/12/2026 - marcação de assistido (filme/série/episódio)
+# Atualizado (3.3.2) - 14/12/2026
 #####################################################################
 
 import ast
@@ -990,12 +991,8 @@ def openURL(url):
 
                 if sistema == 'Windows':
                         result = subprocess.check_output(["curl", "--compressed", "-H", user_agent, "-H", upgrade_requests, url], shell=True)
-                        return to_text(result)
-                if sistema == "Android":
-                        result = subprocess.run(["curl", "-H", user_agent, "-H", upgrade_requests, url], capture_output=True, text=True, encoding='UTF-8').stdout
                         if result:
-                                return result
-
+                                return to_text(result)
                 headers = {
                         "Upgrade-Insecure-Requests": "1",
                         "User-Agent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:66.0) Gecko/20100101 Firefox/66.0"
