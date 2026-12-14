@@ -55,7 +55,7 @@
 	</extension>
 </addon>
 
-<addon id="plugin.video.starckfilmes" name="Starck Filmes" version="1.0.6" provider-name="Starck Filmes (não oficial)">
+<addon id="plugin.video.starckfilmes" name="Starck Filmes" version="1.0.7" provider-name="Starck Filmes (não oficial)">
   <requires>
     <import addon="xbmc.python" version="3.0.0"/>
     <import addon="plugin.video.elementum" optional="true"/>

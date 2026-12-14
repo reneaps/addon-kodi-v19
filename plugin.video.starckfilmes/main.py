@@ -55,7 +55,7 @@ except ImportError:  # testes fora do Kodi: as funções de parsing continuam us
 
 ADDON_ID = "plugin.video.starckfilmes"
 ELEMENTUM_ID = "plugin.video.elementum"
-DEFAULT_BASE_URL = "https://starckfilmes-v35.com"
+DEFAULT_BASE_URL = "https://starckfilmes-v36.com"
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -758,7 +758,7 @@ def main_menu(handle):
     entries = [
         (get_string(30001, "Lançamentos"), "list", {"query": "", "page": "1"}),
         (get_string(30002, "Filmes"), "list", {"query": "type=filme", "page": "1"}),
-        (get_string(30003, "Séries"), "list", {"query": "type=série", "page": "1"}),
+        (get_string(30003, "Séries"), "list", {"query": "type=s%C3%A9rie", "page": "1"}),
         (get_string(30004, "Por Gênero"), "genres", {}),
         (get_string(30005, "Por Áudio"), "audio", {}),
         (get_string(30006, "Top IMDb"), "list", {"query": "topImdb=9.1", "page": "1"}),
