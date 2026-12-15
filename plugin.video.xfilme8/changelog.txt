@@ -1,0 +1,4 @@
+1.0.0
+- Versão inicial: catálogo do xfilme8.com (lançamentos, filmes, séries,
+  gêneros, qualidade, Top e busca), detalhes com magnets diretos do site
+  e reprodução via Elementum, com marcação de assistidos.

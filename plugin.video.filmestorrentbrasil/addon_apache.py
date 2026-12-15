@@ -23,15 +23,12 @@
 # Atualizado (3.1.8) - 17/05/2026
 #####################################################################
 
-import urllib, re, xbmcplugin, xbmcgui, xbmc, xbmcaddon, os, sys, time, base64
-import json
-#import urlresolver
+import urllib, re, xbmcplugin, xbmcgui, xbmc, xbmcaddon,sys, base64
 import requests
 import subprocess
 import platform
 
 from bs4                import BeautifulSoup
-from resources.lib      import jsunpack
 
 addon_id  = 'plugin.video.filmestorrentbrasil'
 selfAddon = xbmcaddon.Addon(id=addon_id)
@@ -70,7 +67,7 @@ def getCategorias(url):
                 titC = item.text
                 urlC = item['href']
                 imgC = artfolder + limpa(titC) + '.png'
-                addDir(titC,urlC,20,imgC)
+                addDir(titC,urlC,20,imgC,totC)
 
         # for categoria in categorias:
         #         titC = categoria.a.text
@@ -168,7 +165,6 @@ def getTemporadas(name,url,iconimage):
         conteudo = soup('div', {'id':'seasons'})
         seasons = conteudo[0]('div', {'class': 'se-c'})
         totF = len(seasons)
-        imgF = ''
         urlF = url
         i = 1
         while i <= totF:
@@ -335,7 +331,6 @@ def player(name,url,iconimage):
 
         link = openURL(url)
         soup = BeautifulSoup(link, "html.parser")
-        links=[]
         try:
                 urlVideo = soup.select('.btn-success')[0]['href']
                 #titF = soup.css.select_one('.btn-success')['title']
@@ -348,7 +343,6 @@ def player(name,url,iconimage):
                 titF = titF.replace('Torrent','').replace('Download','')
                 pass
 
-        trailer = soup.select_one('.embed-responsive-item')['src']
         titsT.append(titF)
         idsT.append(urlVideo)
 

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<settings version="1">
+  <section id="general">
+    <setting id="base_url" type="string" label="30020" default="https://www.xfilme8.com">
+      <level>0</level>
+      <constraints>
+        <allowempty>false</allowempty>
+      </constraints>
+      <control type="edit" format="string"/>
+    </setting>
+  </section>
+</settings>
