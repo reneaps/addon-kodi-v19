@@ -32,6 +32,35 @@
   </extension>
 </addon>
 
+<addon id="plugin.video.universofilmes"
+       name="UniversoFilmes"
+       version="1.0.5"
+       provider-name="UniversoFilmes">
+  <requires>
+    <import addon="xbmc.python" version="3.0.0"/>
+    <!-- plugin.video.elementum e verificado em tempo de execucao (main.py),
+         nao como dependencia formal: assim a instalacao via zip nunca e
+         bloqueada por estado/versao do Elementum no aparelho. -->
+  </requires>
+  <extension point="xbmc.python.pluginsource" library="main.py">
+    <provides>video</provides>
+  </extension>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="pt-BR">Filmes e séries torrent (Universo Torrent)</summary>
+    <description lang="pt-BR">Addon de vídeo para navegar no catálogo do site Universo Torrent (https://universotorrent2.org) e assistir via streaming torrent usando o plugin.video.elementum. Inclui categorias, gêneros, anos, busca e paginação.</description>
+    <disclaimer lang="pt-BR">Este addon apenas navega no site público e reproduz links magnet fornecidos por ele via Elementum. Não hospeda nenhum conteúdo.</disclaimer>
+    <platform>all</platform>
+    <language>pt</language>
+    <license>GPL-2.0-only</license>
+    <website>https://universotorrent2.org</website>
+    <source>https://universotorrent2.org</source>
+    <assets>
+      <icon>icon.png</icon>
+      <fanart>fanart.jpg</fanart>
+    </assets>
+  </extension>
+</addon>
+
 <addon id="plugin.video.xfilme8" name="XFilmes" version="1.0.0" provider-name="XFilmes (não oficial)">
   <requires>
     <import addon="xbmc.python" version="3.0.0"/>
