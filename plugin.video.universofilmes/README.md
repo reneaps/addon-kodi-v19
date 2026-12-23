@@ -1,7 +1,7 @@
 # UniversoFilmes
 
 Addon de vídeo para o **Kodi** que navega no catálogo do site
-[Universo Torrent](https://universotorrent2.org) e reproduz filmes e séries
+[Universo Filmes](https://universofilmes.com) e reproduz filmes e séries
 por **streaming torrent** usando o `plugin.video.elementum`.
 
 ## Pré-requisitos

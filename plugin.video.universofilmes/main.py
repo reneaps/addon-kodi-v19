@@ -4,7 +4,7 @@
 UniversoFilmes - plugin.video.universofilmes
 
 Addon de video para o Kodi que navega no catalogo do site
-https://universotorrent2.org (Universo Torrent) e reproduz os filmes/series
+https://universofilmes.com (Universo Filmes) e reproduz os filmes/series
 a partir dos links magnet publicados nas paginas de detalhe, usando o
 plugin.video.elementum como engine de streaming torrent.
 
@@ -34,7 +34,7 @@ ADDON_ID = "plugin.video.universofilmes"
 ADDON_NAME = "UniversoFilmes"
 TAG = "[plugin.video.universofilmes]"
 
-BASE_URL = "https://universotorrent2.org"
+BASE_URL = "https://universofilmes.com"
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"
@@ -143,75 +143,134 @@ def plugin_url(handle, params):
 
 
 # ---------------------------------------------------------------------------
-# Parsing das listagens (cards .cp-card)
+# Parsing das listagens (cards)
 # ---------------------------------------------------------------------------
 
-CARD_RE = re.compile(r'<article[^>]*class="cp-card[^"]*"[^>]*>(.*?)</article>', re.S | re.I)
+# Layout novo (universofilmes.com): <a class="card" href="..."> ... </a>
+CARD_RE = re.compile(
+    r'<a[^>]*class="[^"]*\bcard\b[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
+    re.S | re.I,
+)
+# Layout antigo (cp-card / article)
+CARD_RE_LEGACY = re.compile(
+    r'<article[^>]*class="cp-card[^"]*"[^>]*>(.*?)</article>', re.S | re.I
+)
 
 
-def parse_cards(page_html):
+def _parse_card_block(url: str, block: str) -> dict:
+    url = html.unescape(url)
+
+    title = ""
+    m = re.search(r"<strong>([^<]+)</strong>", block)
+    if m:
+        title = clean_text(m.group(1))
+    if not title:
+        m = re.search(r'class="cp-card-title"[^>]*>([^<]+)<', block)
+        if m:
+            title = clean_text(m.group(1))
+    if not title:
+        m = re.search(r'aria-label="([^"]+)"', block)
+        if m:
+            title = clean_text(m.group(1))
+    if not title:
+        m = re.search(r'<img[^>]*alt="([^"]+)"', block)
+        if m:
+            title = clean_text(m.group(1))
+
+    poster = ""
+    m = re.search(r'<img[^>]*class="[^"]*poster[^"]*"[^>]*src="([^"]+)"', block)
+    if not m:
+        m = re.search(r'<img[^>]*src="([^"]+)"[^>]*class="[^"]*poster[^"]*"', block)
+    if not m:
+        m = re.search(r'<img[^>]*src="([^"]+)"', block)
+    if m:
+        poster = html.unescape(m.group(1))
+
+    quality = ""
+    # novo: <small>WEB-DL</small> dentro de .art (antes do strong)
+    m = re.search(r'<div class="art"[^>]*>.*?<small>([^<]+)</small>', block, re.S | re.I)
+    if m:
+        quality = clean_text(m.group(1))
+    if not quality:
+        m = re.search(r'class="cp-tag cp-quality"[^>]*title="([^"]+)"', block)
+        if m:
+            quality = clean_text(m.group(1))
+    if not quality:
+        m = re.search(r'class="cp-tag cp-quality"[^>]*>([^<]+)<', block)
+        if m:
+            quality = clean_text(m.group(1))
+
+    imdb = ""
+    m = re.search(r'class="[^"]*(?:cp-imdb|rating)[^"]*"[^>]*>(.*?)</span>', block, re.S | re.I)
+    if m:
+        imdb = clean_text(m.group(1)).replace("IMDb", "").strip()
+        if imdb == "-":
+            imdb = ""
+
+    audio = ""
+    m = re.search(r'class="cp-audio"[^>]*>([^<]+)<', block)
+    if m:
+        audio = clean_text(m.group(1))
+    if not audio:
+        # novo: <small title="Dual Áudio">Dual Áudio</small> dentro de .meta
+        m = re.search(r'<div class="meta"[^>]*>.*?<small[^>]*title="([^"]+)"[^>]*>', block, re.S | re.I)
+        if m:
+            audio = clean_text(m.group(1))
+        if not audio:
+            m = re.search(r'<div class="meta"[^>]*>.*?<small[^>]*>([^<]+)</small>\s*</div>', block, re.S | re.I)
+            if m:
+                audio = clean_text(m.group(1))
+
+    return {
+        "title": title or slug_from_url(url),
+        "url": url,
+        "poster": poster,
+        "quality": quality,
+        "imdb": imdb,
+        "audio": audio,
+    }
+
+
+def parse_cards(page_html: str) -> list:
     """Extrai os cards de filme/serie da pagina de listagem."""
     items = []
-    for block in CARD_RE.findall(page_html):
+    seen = set()
+
+    # Layout novo: <a class="card" href="...">...</a>
+    for href, block in CARD_RE.findall(page_html):
+        url = html.unescape(href)
+        if "/categoria/" in url or url.rstrip("/") == BASE_URL.rstrip("/"):
+            continue
+        if url in seen:
+            continue
+        seen.add(url)
+        items.append(_parse_card_block(url, block))
+
+    if items:
+        return items
+
+    # Fallback: layout antigo cp-card
+    for block in CARD_RE_LEGACY.findall(page_html):
         m = re.search(r'href="([^"]+)"[^>]*class="cp-poster"', block)
         if not m:
             m = re.search(r'href="([^"]+)"', block)
         if not m:
             continue
         url = html.unescape(m.group(1))
+        if url in seen:
+            continue
+        seen.add(url)
+        items.append(_parse_card_block(url, block))
 
-        title = ""
-        m = re.search(r'class="cp-card-title"[^>]*>([^<]+)<', block)
-        if m:
-            title = clean_text(m.group(1))
-        if not title:
-            m = re.search(r'aria-label="([^"]+)"', block)
-            if m:
-                title = clean_text(m.group(1))
-        if not title:
-            m = re.search(r'<img[^>]*alt="([^"]+)"', block)
-            if m:
-                title = clean_text(m.group(1))
-
-        poster = ""
-        m = re.search(r'<img[^>]*src="([^"]+)"', block)
-        if m:
-            poster = html.unescape(m.group(1))
-
-        quality = ""
-        m = re.search(r'class="cp-tag cp-quality"[^>]*>([^<]+)<', block)
-        if m:
-            quality = clean_text(m.group(1))
-
-        quality_title = ""
-        m = re.search(r'class="cp-tag cp-quality"[^>]*title="([^"]+)"', block)
-        if m:
-            quality_title = clean_text(m.group(1))
-
-        imdb = ""
-        m = re.search(r'class="cp-imdb"[^>]*>(.*?)</span>', block, re.S)
-        if m:
-            txt = clean_text(m.group(1)).replace("IMDb", "").strip()
-            imdb = txt
-
-        audio = ""
-        m = re.search(r'class="cp-audio"[^>]*>([^<]+)<', block)
-        if m:
-            audio = clean_text(m.group(1))
-
-        items.append({
-            "title": title or slug_from_url(url),
-            "url": url,
-            "poster": poster,
-            "quality": quality_title or quality,
-            "imdb": imdb,
-            "audio": audio,
-        })
     return items
 
 
 def has_next_page(page_html, items, page):
-    if re.search(r"page/%d/" % (page + 1), page_html):
+    next_page = page + 1
+    if re.search(r"page/%d/" % next_page, page_html):
+        return True
+    # Alguns templates usam ?paged=N (busca/ano)
+    if re.search(r"[?&](?:paged|page)=%d\b" % next_page, page_html):
         return True
     return len(items) >= PER_PAGE
 
@@ -257,7 +316,7 @@ def extract_magnets(content_html, season_hint=0):
             continue
         seen.add(magnet)
 
-        before = content_html[max(0, m.start() - 600):m.start()]
+        before = content_html[max(0, m.start() - 800):m.start()]
 
         # --- codigo do episodio (prioridade: dn= do magnet) ---
         dn = ""
@@ -282,10 +341,15 @@ def extract_magnets(content_html, season_hint=0):
             if em:
                 episode = "S%02dE%02d" % (int(em.group(1)), int(em.group(2)))
         if not episode:
-            # marcador textual de intervalo ("EPISODIO 01 ao 05:")
-            ranges = EPISODE_RANGE_MARKER_RE.findall(before)
             sm = SEASON_ONLY_RE.search(dn) or SEASON_CODE_RE.search(dn)
             season = int(sm.group(1)) if sm else (season_hint or 1)
+            # marcador textual de intervalo ("EPISODIO 01 ao 05:" / "01 e 02")
+            ranges = EPISODE_RANGE_MARKER_RE.findall(before)
+            # formato tabela novo: "Episódio 01 e 02" (sem "ao/a")
+            if not ranges:
+                ranges = re.findall(
+                    r"EPIS[ÓO]DIOS?\s*0*(\d+)\s*(?:e|,)\s*0*(\d+)", before, re.I
+                )
             if ranges:
                 ep1, ep2 = int(ranges[-1][0]), int(ranges[-1][1])
                 if ep2 > ep1:
@@ -301,13 +365,21 @@ def extract_magnets(content_html, season_hint=0):
                 elif dn and re.search(r"complete|pack|temporada|cole", dn, re.I):
                     episode = ("Pack S%02d" % season) if (sm or season_hint) else "Pack"
 
-        # --- versao (audio) declarada no post: ultimo "Versao X" antes do link ---
+        # --- versao (audio) declarada no post ---
         version = ""
+        # formato antigo: "Versao X"
         vm = None
         for cand in re.finditer(r"Vers[aã]o\s*:?\s*([^<]{1,60})", before, re.I):
             vm = cand
         if vm:
             version = clean_text(vm.group(1))
+        # formato novo (tabela): <td class="version">Dual Áudio</td>
+        if not version:
+            vm2 = None
+            for cand in re.finditer(r'class="version"[^>]*>([^<]{1,60})<', before, re.I):
+                vm2 = cand
+            if vm2:
+                version = clean_text(vm2.group(1))
         if not version and dn:
             if episode:
                 # episodio ja identificado: usar so a dica de audio do dn,
@@ -338,6 +410,7 @@ INFO_LABELS = [
 
 def parse_info_table(content_html):
     info = {}
+    # Formato REST/antigo: <strong>Label:</strong> valor
     for label in INFO_LABELS:
         m = re.search(
             r"<strong>\s*%s\s*:</strong>\s*([^<]{1,200})" % re.escape(label),
@@ -345,10 +418,71 @@ def parse_info_table(content_html):
         )
         if m:
             info[label] = clean_text(m.group(1))
+
+    # Formato novo (universofilmes.com): <p><b>Título original</b> ...</p>
+    # e <div class="tags"><small>2026</small>...<span class="rating"><b>IMDb</b> 5.7</span><small>97min</small></div>
+    if not get_info_label(info, "Título Original", "Titulo Original"):
+        m = re.search(r"<b>\s*T[íi]tulo original\s*</b>\s*([^<]{1,200})", content_html, re.I)
+        if m:
+            info["Título Original"] = clean_text(m.group(1))
+    if not get_info_label(info, "Diretor"):
+        m = re.search(r"<b>\s*Diretor\s*</b>\s*([^<]{1,200})", content_html, re.I)
+        if m:
+            info["Diretor"] = clean_text(m.group(1))
+    if not get_info_label(info, "Ano de lançamento", "Ano de lancamento"):
+        m = re.search(r'<div class="tags"[^>]*>\s*<small>(\d{4})</small>', content_html, re.I)
+        if m:
+            info["Ano de lançamento"] = m.group(1)
+    if not get_info_label(info, "Nota no IMDb"):
+        m = re.search(r'class="rating"[^>]*>.*?<b>\s*IMDb\s*</b>\s*([^<]{1,20})', content_html, re.S | re.I)
+        if m:
+            val = clean_text(m.group(1))
+            if val and val != "-":
+                info["Nota no IMDb"] = val
+    if not get_info_label(info, "Duração", "Duracao"):
+        m = re.search(r'<div class="tags"[^>]*>.*?<small>(\d+\s*min)</small>', content_html, re.S | re.I)
+        if m:
+            info["Duração"] = clean_text(m.group(1))
+    if not get_info_label(info, "Qualidade"):
+        m = re.search(r'<div class="tags"[^>]*>\s*<small>\d{4}</small>\s*<small>([^<]+)</small>', content_html, re.I)
+        if m:
+            info["Qualidade"] = clean_text(m.group(1))
+
+    # Specs panel novo: <div>Idioma<strong>Português / Polonês</strong></div>
+    for label, keys in [
+        ("Idioma", ("Idioma",)),
+        ("Legenda", ("Legenda",)),
+        ("Tamanho", ("Tamanho",)),
+        ("Formato", ("Formato",)),
+    ]:
+        if not get_info_label(info, *keys):
+            m = re.search(r">\s*%s\s*<strong>([^<]{1,200})</strong>" % re.escape(label), content_html, re.I)
+            if m:
+                info[label] = clean_text(m.group(1))
+
+    # Gênero novo: links de categoria dentro de .categories (exclui resolução/filmes/series)
+    if not get_info_label(info, "Gênero", "Genero"):
+        cats = re.findall(r'class="categories"[^>]*>(.*?)</p>', content_html, re.S | re.I)
+        if cats:
+            names = [clean_text(x) for x in re.findall(r'rel="category tag"[^>]*>([^<]+)<', cats[0], re.I)]
+            skip = {"filmes", "séries", "series", "1080p", "720p", "4k", "destaques", "lancamentos", "lançamentos"}
+            names = [n for n in names if n.lower() not in skip]
+            if names:
+                info["Gênero"] = ", ".join(names)
+
     return info
 
 
 def parse_synopsis(content_html):
+    # Formato novo: <div class="synopsis"> ... <h2>Sinopse</h2> texto ... </div>
+    m = re.search(r'class="synopsis"[^>]*>(.*?)</div>', content_html, re.S | re.I)
+    if m:
+        block = m.group(1)
+        block = re.sub(r"<h2[^>]*>.*?</h2>", " ", block, flags=re.S | re.I)
+        txt = clean_text(block)
+        if txt:
+            return txt
+    # Formato REST/antigo: SINOPSE:</strong> ...
     m = re.search(r"SINOPSE\s*:</strong>(.*?)</p>", content_html, re.S | re.I)
     if m:
         return clean_text(m.group(1))
@@ -419,6 +553,23 @@ def get_post_detail(url):
 
     if not page_html:
         page_html = fetch(url)
+
+    # fallback: alguns dados/metadados só aparecem no HTML (layout novo)
+    if page_html:
+        if not magnets:
+            magnets = extract_magnets(page_html, season_hint_from_slug(slug))
+        if not synopsis:
+            synopsis = parse_synopsis(page_html)
+        html_info = parse_info_table(page_html)
+        for k, v in html_info.items():
+            if v and not info.get(k):
+                info[k] = v
+        if not poster:
+            m = re.search(r'<img[^>]*class="[^"]*poster[^"]*"[^>]*src="(https://image\.tmdb\.org/[^"]+)"', page_html)
+            if not m:
+                m = re.search(r'<img[^>]*src="(https://image\.tmdb\.org/[^"]+)"[^>]*class="[^"]*poster[^"]*"', page_html)
+            if m:
+                poster = m.group(1)
 
     og_image = parse_og(page_html, "og:image")
     if not poster:
@@ -609,10 +760,10 @@ def show_listing(handle, kind, key, page, label=""):
 def show_search_prompt(handle):
     query = ""
     try:
-        query = (xbmcgui.Dialog().input("Buscar no Universo Torrent") or "").strip()
+        query = (xbmcgui.Dialog().input("Buscar no Universo Filmes") or "").strip()
     except Exception:
         try:
-            kb = xbmc.Keyboard("", "Buscar no Universo Torrent")
+            kb = xbmc.Keyboard("", "Buscar no Universo Filmes")
             kb.doModal()
             if kb.isConfirmed():
                 query = (kb.getText() or "").strip()
