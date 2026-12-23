@@ -1,3 +1,21 @@
+1.0.4
+- Migração das tags para os setters do InfoTagVideo no Kodi 20+:
+  setUniqueIDs/setTitle/setMediaType/setYear/setGenres/setDuration/
+  setRating/setPlaycount/setTrailer/setSeason/setEpisode etc. via
+  getVideoInfoTag(), eliminando os warnings de depreciação no log
+  (ListItem.setUniqueIDs() / ListItem.setInfo()). O setInfo() antigo
+  permanece apenas como fallback para Kodi < 20.
+
+1.0.3
+- Elenco no diálogo de informações: os créditos (atores, personagens,
+  ordem e foto) são buscados na API do TMDB — por IMDb ID exato, com
+  busca por título/ano como reserva; episódios usam os créditos do
+  episódio — e aplicados na tag do item (setCast), preenchendo o
+  quadro "Elenco" já na abertura, tanto nos itens da página de detalhe
+  quanto na opção "Informações (TMDB)". Nova configuração opcional da
+  chave da API do TMDB (usa as chaves públicas dos scrapers do Team
+  Kodi quando não configurada).
+
 1.0.2
 - Integração com os scrapers The Movie Database Python
   (metadata.themoviedb.org.python / metadata.tvshows.themoviedb.org.python):

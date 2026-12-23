@@ -8,5 +8,12 @@
       </constraints>
       <control type="edit" format="string"/>
     </setting>
+    <setting id="tmdb_api_key" type="string" label="30042" default="">
+      <level>0</level>
+      <constraints>
+        <allowempty>true</allowempty>
+      </constraints>
+      <control type="edit" format="string"/>
+    </setting>
   </section>
 </settings>

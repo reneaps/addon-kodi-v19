@@ -13,7 +13,7 @@ Addon de vídeo para Kodi (não oficial) que navega no catálogo de
 
 ## Instalação
 
-1. Gere/baixe o ZIP `plugin.video.xfilme8-1.0.2.zip` (a pasta
+1. Gere/baixe o ZIP `plugin.video.xfilme8-1.0.4.zip` (a pasta
    `plugin.video.xfilme8/` já vai compactada dentro dele).
 2. No Kodi: **Add-ons → Instalar a partir de arquivo ZIP** e selecione o arquivo.
 3. Abra **Add-ons → Add-ons de vídeo → XFilmes**.
@@ -78,6 +78,18 @@ do episódio extraídos do rótulo/`dn` do torrent) e abre o mesmo
 diálogo via `Dialog().info()`. Os scrapers são dependências
 **opcionais**: sem eles, o diálogo mostra os dados do próprio site.
 
+O quadro **Elenco** é preenchido com os créditos do TMDB (atores,
+personagens, ordem e foto), buscados na API oficial por IMDb ID exato
+— com busca por título/ano como reserva; episódios usam os créditos
+do próprio episódio, com fallback para o elenco principal da série.
+Isso vale para os itens da página de detalhe (Informações embutida) e
+para o item **Informações (TMDB)**; nas listagens, o elenco é buscado
+sob demanda ao abrir esse item (sem uma chamada por card). A chave da
+API usada é a configurada em *Configurar → Chave API do TMDB
+(opcional)*; sem configuração, são usadas as chaves públicas embutidas
+nos scrapers do Team Kodi. Qualquer falha da API abre o diálogo
+normalmente, apenas sem o quadro de elenco.
+
 ## Assistidos
 
 **Automático:** ao terminar de assistir — 90% ou mais do vídeo — o
@@ -100,10 +112,13 @@ estiverem marcados.
 
 ## Configuração
 
-Em **Add-ons → XFilmes → Configurar** há um único ajuste:
+Em **Add-ons → XFilmes → Configurar**:
 
 - **URL do site** — padrão `https://www.xfilme8.com`. Ajuste se o site
   mudar de domínio.
+- **Chave API do TMDB (opcional)** — sua chave pessoal da API do TMDB
+  para buscar o elenco. Vazio usa as chaves públicas dos scrapers do
+  Team Kodi.
 
 ## Aviso
 

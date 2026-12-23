@@ -315,6 +315,152 @@ def elementum_play_url(magnet):
     return "plugin://%s/play?uri=%s" % (ELEMENTUM_ID, urllib.parse.quote(magnet, safe=""))
 
 
+# ---------------------------------------------------------------------------
+# Elenco via TMDB (api.themoviedb.org)
+# ---------------------------------------------------------------------------
+# O quadro "Elenco" do diálogo de informações usa o cast da tag do
+# ListItem. O site não expõe elenco, então buscamos os créditos no
+# TMDB (mesma API dos scrapers metadata.themoviedb.org.python):
+# por IMDb ID exato quando a página de detalhe o expõe, com busca por
+# título/ano como reserva. A chave sai da configuração própria
+# (opcional, "tmdb_api_key") ou das chaves públicas embutidas nos
+# scrapers do Team Kodi (filmes e TV têm chaves distintas).
+_TMDB_API_BASE = "https://api.themoviedb.org/3"
+_TMDB_KEY_MOVIE = "f090bb54758cabf231fb605d3e3e0468"
+_TMDB_KEY_TV = "af3a53eb387d57fc935e9128468b1899"
+_tmdb_id_cache = {}
+_cast_cache = {}
+
+
+def get_tmdb_api_key(kind="movie"):
+    addon = _addon()
+    if addon is not None:
+        try:
+            configured = (addon.getSetting("tmdb_api_key") or "").strip()
+            if configured:
+                return configured
+        except Exception:
+            pass
+    return _TMDB_KEY_TV if kind == "tv" else _TMDB_KEY_MOVIE
+
+
+def _tmdb_get_json(path, kind):
+    """GET JSON na API do TMDB; {} em qualquer falha (nunca levanta)."""
+    url = "%s%s%sapi_key=%s&language=pt-BR" % (
+        _TMDB_API_BASE, path, "&" if "?" in path else "?",
+        urllib.parse.quote(get_tmdb_api_key(kind)))
+    try:
+        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(request, timeout=15) as response:
+            return json.loads(response.read().decode("utf-8", "ignore"))
+    except Exception as exc:
+        log("TMDB falhou (%s): %r" % (path[:60], exc))
+        return {}
+
+
+def _tmdb_id_from_imdb(imdb_id, kind):
+    """ID TMDB (filme ou série) a partir do IMDb ID, com cache."""
+    cache_key = (kind, imdb_id)
+    if cache_key in _tmdb_id_cache:
+        return _tmdb_id_cache[cache_key]
+    result_key = "movie_results" if kind == "movie" else "tv_results"
+    data = _tmdb_get_json(
+        "/find/%s?external_source=imdb_id" % urllib.parse.quote(imdb_id), kind)
+    results = data.get(result_key) or []
+    tmdb_id = int(results[0]["id"]) if results and results[0].get("id") else 0
+    _tmdb_id_cache[cache_key] = tmdb_id
+    return tmdb_id
+
+
+def _tmdb_search_id(title, year, kind):
+    """Primeiro resultado de busca no TMDB por título/ano, com cache."""
+    cache_key = (kind, "search", title, str(year or ""))
+    if cache_key in _tmdb_id_cache:
+        return _tmdb_id_cache[cache_key]
+    endpoint = "/search/movie" if kind == "movie" else "/search/tv"
+    params = {"query": title}
+    if year:
+        params["year" if kind == "movie" else "first_air_date_year"] = str(year)[:4]
+    # _tmdb_get_json já acrescenta api_key/language.
+    path = endpoint + "?" + urllib.parse.urlencode(params)
+    data = _tmdb_get_json(path, kind)
+    results = data.get("results") or []
+    tmdb_id = int(results[0]["id"]) if results and results[0].get("id") else 0
+    _tmdb_id_cache[cache_key] = tmdb_id
+    return tmdb_id
+
+
+def fetch_tmdb_cast(detail, source=None):
+    """Elenco do TMDB como [(nome, papel, ordem, thumb), ...] (máx. 20).
+
+    Filme: créditos do filme. Série: créditos principais; episódio:
+    créditos do episódio (elenco principal participante), caindo para
+    os créditos da série se o episódio não tiver elenco listado.
+    Qualquer falha retorna [] (o diálogo abre sem quadro de elenco).
+    """
+    if not detail:
+        return []
+    is_series = bool(detail.get("is_series"))
+    kind = "tv" if is_series else "movie"
+    season_num = (source or {}).get("season") or detail.get("season", 0)
+    episode_num = (source or {}).get("episode", 0)
+    cache_key = (kind, detail.get("imdb_id", ""), detail.get("title", ""),
+                 season_num, episode_num)
+    if cache_key in _cast_cache:
+        return _cast_cache[cache_key]
+
+    cast = []
+    try:
+        tmdb_id = 0
+        if detail.get("imdb_id"):
+            tmdb_id = _tmdb_id_from_imdb(detail["imdb_id"], kind)
+        if not tmdb_id:
+            search_title = detail.get("tvshowtitle") or detail.get("title", "")
+            tmdb_id = _tmdb_search_id(search_title, detail.get("year", ""), kind)
+        if tmdb_id:
+            if is_series and episode_num and season_num:
+                data = _tmdb_get_json(
+                    "/tv/%d/season/%d/episode/%d/credits" % (tmdb_id, season_num, episode_num),
+                    kind)
+                cast = data.get("cast") or data.get("guest_stars") or []
+            if not cast:
+                endpoint = "/tv/%d/credits" % tmdb_id if is_series \
+                    else "/movie/%d/credits" % tmdb_id
+                cast = _tmdb_get_json(endpoint, kind).get("cast") or []
+    except Exception as exc:
+        log("fetch_tmdb_cast falhou: %r" % (exc,))
+        cast = []
+
+    result = []
+    for person in sorted(cast, key=lambda p: p.get("order", 999))[:20]:
+        name = (person.get("name") or "").strip()
+        if not name:
+            continue
+        profile = person.get("profile_path") or ""
+        thumb = "https://image.tmdb.org/t/p/w185%s" % profile if profile else ""
+        result.append((name, (person.get("character") or "").strip(),
+                       int(person.get("order", 0)), thumb))
+    _cast_cache[cache_key] = result
+    return result
+
+
+def apply_cast(item, cast_list):
+    """Aplica o elenco [(nome, papel, ordem, thumb)] na tag do ListItem."""
+    if not cast_list:
+        return
+    try:
+        actors = [xbmc.Actor(name, role, order, thumb)
+                  for name, role, order, thumb in cast_list]
+        item.getVideoInfoTag().setCast(actors)
+        return
+    except Exception:
+        pass
+    try:
+        item.setCast([(name, role) for name, role, _order, _thumb in cast_list])
+    except Exception:
+        pass
+
+
 def elementum_installed():
     if xbmcaddon is None:
         return False
@@ -947,8 +1093,69 @@ def build_url(handle_url, **kwargs):
     return "%s?%s" % (handle_url, query)
 
 
+def apply_video_info(item, info):
+    """Aplica os infolabels de vídeo na tag do item.
+
+    Kodi 20+: setters do InfoTagVideo (``setTitle``, ``setMediaType``,
+    ``setUniqueIDs`` etc.) — ``ListItem.setInfo()`` e
+    ``ListItem.setUniqueIDs()`` são depreciados nessas versões e
+    emitem warning no log. Kodi < 20: fallback para ``setInfo()``
+    (única API disponível). Cada setter é protegido individualmente
+    para um campo não suportado não derrubar os demais.
+    """
+    if not info:
+        return
+    tag = None
+    try:
+        tag = item.getVideoInfoTag()
+    except Exception:
+        tag = None
+    if tag is not None and hasattr(tag, "setTitle") and hasattr(tag, "setUniqueIDs"):
+        def _set(method_name, *args):
+            try:
+                getattr(tag, method_name)(*args)
+            except Exception:
+                pass
+
+        if info.get("title"):
+            _set("setTitle", info["title"])
+        if info.get("mediatype"):
+            _set("setMediaType", info["mediatype"])
+        if info.get("originaltitle"):
+            _set("setOriginalTitle", info["originaltitle"])
+        if info.get("tvshowtitle"):
+            _set("setTvShowTitle", info["tvshowtitle"])
+        if info.get("plot"):
+            _set("setPlot", info["plot"])
+        if info.get("year"):
+            _set("setYear", int(info["year"]))
+        if info.get("genre"):
+            genres = info["genre"] if isinstance(info["genre"], (list, tuple)) \
+                else [info["genre"]]
+            _set("setGenres", list(genres))
+        if info.get("duration"):
+            _set("setDuration", int(info["duration"]))
+        if info.get("rating") is not None:
+            _set("setRating", float(info["rating"]), 0, "imdb", True)
+        if info.get("playcount"):
+            _set("setPlaycount", int(info["playcount"]))
+        if info.get("trailer"):
+            _set("setTrailer", info["trailer"])
+        if info.get("season"):
+            _set("setSeason", int(info["season"]))
+        if info.get("episode"):
+            _set("setEpisode", int(info["episode"]))
+        if info.get("imdbnumber"):
+            _set("setUniqueIDs", {"imdb": info["imdbnumber"]}, "imdb")
+        return
+    try:
+        item.setInfo("Video", info)
+    except Exception:
+        pass
+
+
 def make_list_item(label, path_url="", thumb="", fanart="", info=None, is_playable=False,
-                   context_items=None):
+                   context_items=None, cast=None):
     item = xbmcgui.ListItem(label=label, path=path_url)
     art = {}
     if thumb:
@@ -963,14 +1170,9 @@ def make_list_item(label, path_url="", thumb="", fanart="", info=None, is_playab
     if is_playable:
         item.setProperty("IsPlayable", "true")
     if info:
-        item.setInfo("Video", info)
-        # ID único (IMDb) também como uniqueID: é assim que o diálogo
-        # de informações e o Refresh do scraper TMDB casam o título exato.
-        if info.get("imdbnumber") and hasattr(item, "setUniqueIDs"):
-            try:
-                item.setUniqueIDs({"imdb": info["imdbnumber"]})
-            except Exception:
-                pass
+        apply_video_info(item, info)
+    if cast:
+        apply_cast(item, cast)
     if context_items:
         try:
             item.addContextMenuItems(context_items)
@@ -981,7 +1183,7 @@ def make_list_item(label, path_url="", thumb="", fanart="", info=None, is_playab
 
 def add_item(handle, label, action, folder=True, thumb="", fanart="", info=None,
              item_url=None, watched_key="", watched_url="", watched_kind="",
-             info_context=None, **params):
+             info_context=None, cast=None, **params):
     # item_url permite apontar o item direto para outro addon (ex.: a URL
     # plugin:// do Elementum); sem ela, usa a URL deste addon com os params.
     url = item_url or build_url(sys.argv[0], action=action, **params)
@@ -1021,7 +1223,7 @@ def add_item(handle, label, action, folder=True, thumb="", fanart="", info=None,
             label = "[Visto] " + label
     item = make_list_item(label, url, thumb, fanart, info,
                           is_playable=not folder,
-                          context_items=context_items or None)
+                          context_items=context_items or None, cast=cast)
     xbmcplugin.addDirectoryItem(handle, url, item, isFolder=folder)
     return item
 
@@ -1244,6 +1446,7 @@ def show_detail(handle, url):
             watched_key=source_hash,
             watched_url=url,
             watched_kind="source",
+            cast=fetch_tmdb_cast(detail, source),
             info_context={"url": url, "title": detail["title"], "year": detail["year"],
                           "poster": detail["poster"],
                           "magnet": source["magnet"] or source.get("go_url", ""),
@@ -1354,7 +1557,7 @@ def play(handle, params):
     resolved.setProperty("IsPlayable", "true")
     if poster:
         resolved.setArt({"thumb": poster, "fanart": poster})
-    resolved.setInfo("Video", {"title": title})
+    apply_video_info(resolved, {"title": title})
     xbmcplugin.setResolvedUrl(handle, True, resolved)
     # O Kodi passa a reproduzir (via Elementum) enquanto este script
     # continua rodando: é aqui que marcamos como assistido ao terminar.
@@ -1372,6 +1575,9 @@ def tmdb_info(params):
     pelo scraper associado ao conteúdo: metadata.themoviedb.org.python
     para filmes e metadata.tvshows.themoviedb.org.python para
     séries/episódios (o IMDb ID da tag casa o título exato no TMDB).
+    O elenco também é buscado na API do TMDB (``fetch_tmdb_cast``) e
+    aplicado na tag via ``setCast``, preenchendo o quadro "Elenco" do
+    diálogo já na abertura.
     """
     detail_url = params.get("url", [""])[0]
     title_param = params.get("title", [""])[0]
@@ -1429,7 +1635,8 @@ def tmdb_info(params):
         is_playable = False
 
     item = make_list_item(label, path_url, thumb=poster, fanart=poster, info=info,
-                          is_playable=is_playable)
+                          is_playable=is_playable,
+                          cast=fetch_tmdb_cast(detail, source) if detail else None)
     opened = False
     try:
         opened = bool(xbmcgui.Dialog().info(item))
