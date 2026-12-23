@@ -14,13 +14,16 @@ conteudo completo do post, incluindo os links magnet. Esse e o caminho
 usado por este addon (com fallback para o HTML da pagina).
 """
 
+import hashlib
 import html
 import json
+import os
 import re
 import sys
 import urllib.parse
 import urllib.request
 import urllib.error
+from pathlib import Path
 
 try:
     import xbmc
@@ -140,6 +143,203 @@ def is_elementum_installed():
 def plugin_url(handle, params):
     qs = urllib.parse.urlencode(params, quote_via=urllib.parse.quote)
     return "plugin://%s/?%s" % (ADDON_ID, qs)
+
+
+# ---------------------------------------------------------------------------
+# Estado "assistido" (persistido em addon_data, com fallback local)
+# ---------------------------------------------------------------------------
+
+def _watched_candidates():
+    paths = []
+    try:
+        profile = xbmcaddon.Addon(ADDON_ID).getAddonInfo("profile")
+        if profile:
+            profile = xbmc.translatePath(profile)
+            paths.append(os.path.join(profile, "watched.json"))
+    except Exception:
+        pass
+    try:
+        xdg = os.environ.get("XDG_DATA_HOME") or os.path.join(
+            os.path.expanduser("~"), ".local", "share"
+        )
+        paths.append(os.path.join(xdg, "kodi", "userdata", "addon_data", ADDON_ID, "watched.json"))
+    except Exception:
+        pass
+    legacy = os.path.join(os.path.dirname(os.path.abspath(__file__)), "watched.json")
+    paths.append(legacy)
+    out = []
+    seen = set()
+    for p in paths:
+        n = os.path.normpath(p)
+        if n not in seen:
+            seen.add(n)
+            out.append(n)
+    return out
+
+
+def watched_path():
+    return _watched_candidates()[0]
+
+
+def _normalize_watched_key(key):
+    if not key:
+        return ""
+    key = str(key).strip()
+    if key.startswith("magnet:"):
+        return key
+    # normaliza URLs do site (http/https, barra final, query/fragment)
+    if key.startswith("http://") or key.startswith("https://"):
+        try:
+            p = urllib.parse.urlsplit(key)
+            scheme = "https" if p.scheme in ("http", "https") else p.scheme
+            netloc = (p.netloc or "").lower()
+            path = (p.path or "/").rstrip("/") or "/"
+            query = "&".join(sorted(filter(None, (p.query or "").split("&"))))
+            return urllib.parse.urlunsplit((scheme, netloc, path, query, ""))
+        except Exception:
+            return key.rstrip("/")
+    return key
+
+
+def _load_watched_dict():
+    merged = {}
+    for path in _watched_candidates():
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+        except Exception:
+            continue
+        watched = data.get("watched", {}) if isinstance(data, dict) else {}
+        if isinstance(watched, dict):
+            merged.update(watched)
+        elif isinstance(watched, list):
+            for k in watched:
+                merged[str(k)] = True
+    return merged
+
+
+def _write_watched_dict(data):
+    errors = []
+    for path in _watched_candidates():
+        try:
+            Path(os.path.dirname(path)).mkdir(parents=True, exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({"watched": data}, fh, ensure_ascii=False, indent=1)
+        except Exception as exc:
+            errors.append(exc)
+    if errors and len(errors) == len(_watched_candidates()):
+        raise errors[0]
+
+
+def load_watched():
+    data = _load_watched_dict()
+    migrated = {}
+    changed = False
+    for raw_key, value in data.items():
+        key = _normalize_watched_key(raw_key)
+        if key != raw_key:
+            changed = True
+        migrated[key] = bool(value)
+    if changed:
+        try:
+            _write_watched_dict(migrated)
+        except Exception:
+            pass
+    return migrated
+
+
+def is_watched(key):
+    key = _normalize_watched_key(key)
+    if not key:
+        return False
+    watched = load_watched()
+    if key in watched:
+        return bool(watched[key])
+    # compat: chave antiga salva sem normalizar / url-encoded
+    alt = urllib.parse.unquote(key)
+    return bool(watched.get(alt))
+
+
+def set_watched(key, watched):
+    key = _normalize_watched_key(key)
+    if not key:
+        return False
+    data = _load_watched_dict()
+    for existing in [k for k in list(data.keys()) if _normalize_watched_key(k) == key]:
+        del data[existing]
+    if watched:
+        data[key] = True
+    _write_watched_dict(data)
+    return watched
+
+
+def magnet_hash(magnet):
+    m = re.search(r"btih:([a-zA-Z0-9]+)", magnet or "", re.I)
+    if m:
+        return m.group(1).lower()
+    return hashlib.sha1((magnet or "").encode("utf-8", "ignore")).hexdigest()
+
+
+def source_key(entry):
+    magnet = (entry or {}).get("magnet", "")
+    return magnet_hash(magnet) if magnet else ""
+
+
+def is_source_watched(entry):
+    magnet = (entry or {}).get("magnet", "")
+    h = magnet_hash(magnet)
+    return is_watched(h) or is_watched(magnet)
+
+
+def sync_title_watched(detail_url):
+    """Marca o título como visto quando suas fontes estiverem vistas.
+
+    Série (itens com episódio): só quando todos os episódios/fontes
+    estiverem vistos. Filme: quando qualquer fonte estiver vista.
+    """
+    if not detail_url:
+        return
+    try:
+        detail = get_post_detail(detail_url)
+    except Exception:
+        return
+    magnets = detail.get("magnets", []) or []
+    if not magnets:
+        return
+    is_series = any((m.get("episode") or "") for m in magnets)
+    if is_series:
+        done = all(is_source_watched(m) for m in magnets)
+    else:
+        done = any(is_source_watched(m) for m in magnets)
+    if done != is_watched(detail_url):
+        try:
+            set_watched(detail_url, done)
+        except Exception:
+            pass
+
+
+def mark_watched_action(params):
+    key = params.get("key", "")
+    if not key:
+        return
+    new_state = not is_watched(key)
+    try:
+        set_watched(key, new_state)
+    except Exception as exc:
+        log("erro ao salvar assistido: %s" % exc)
+        notify(ADDON_NAME, "Não foi possível salvar o estado.")
+        return
+    if params.get("kind") == "source":
+        sync_title_watched(params.get("url", ""))
+    notify(ADDON_NAME, "Marcado como assistido" if new_state else "Removido dos assistidos")
+    try:
+        refresh = params.get("refresh", "")
+        if refresh:
+            xbmc.executebuiltin("Container.Update(%s,replace)" % refresh)
+        else:
+            xbmc.executebuiltin("Container.Refresh")
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -614,7 +814,7 @@ def parse_rating(text):
 # ---------------------------------------------------------------------------
 
 def make_list_item(label, url="", thumb="", poster="", fanart="", info=None,
-                   art_icon="", is_folder=False):
+                   art_icon="", is_folder=False, watched=False, context_items=None):
     li = xbmcgui.ListItem(label=label, path=url)
     art = {}
     if thumb:
@@ -629,8 +829,22 @@ def make_list_item(label, url="", thumb="", poster="", fanart="", info=None,
         art["icon"] = art_icon
     if art:
         li.setArt(art)
+    info = dict(info or {})
+    if watched:
+        info["playcount"] = 1
+        if not label.startswith("[Visto] "):
+            label = "[Visto] " + label
+            li.setLabel(label)
     if info:
-        li.setInfo("video", info)
+        try:
+            li.setInfo("video", info)
+        except Exception:
+            pass
+    if context_items:
+        try:
+            li.addContextMenuItems(context_items)
+        except Exception:
+            pass
     li.setIsFolder(is_folder)
     if not is_folder:
         # Sem isto o Kodi nao reconhece o item como reproduzivel: o clique
@@ -640,9 +854,10 @@ def make_list_item(label, url="", thumb="", poster="", fanart="", info=None,
 
 
 def add_item(handle, label, url, is_folder, thumb="", poster="", fanart="", info=None,
-             content_type=""):
+             content_type="", watched=False, context_items=None):
     li = make_list_item(label, url=url, thumb=thumb, poster=poster,
-                        fanart=fanart, info=info, is_folder=is_folder)
+                        fanart=fanart, info=info, is_folder=is_folder,
+                        watched=watched, context_items=context_items)
     xbmcplugin.addDirectoryItem(handle, url, li, isFolder=is_folder)
     return li
 
@@ -746,8 +961,16 @@ def show_listing(handle, kind, key, page, label=""):
             label_text = "%s  [%s]" % (title, " • ".join(parts))
 
         item_url = plugin_url(handle, {"mode": "detail", "url": it["url"]})
+        watched = is_watched(it["url"])
+        ctx = [(
+            "Desmarcar como assistido" if watched else "Marcar como assistido",
+            "RunPlugin(%s)" % plugin_url(handle, {
+                "mode": "mark_watched", "key": it["url"], "url": it["url"], "kind": "title",
+            }),
+        )]
         add_item(handle, label_text, item_url, True,
-                 thumb=it["poster"], poster=poster_big, info=info)
+                 thumb=it["poster"], poster=poster_big, info=info,
+                 watched=watched, context_items=ctx)
 
     if has_next_page(page_html, items, page):
         nxt = {"mode": "list", "kind": kind, "key": key,
@@ -849,11 +1072,37 @@ def show_detail(handle, url):
             label = "%s (%d)" % (label, seen_labels[label])
         else:
             seen_labels[label] = 1
-        play_params = {"mode": "play", "magnet": entry["magnet"], "label": label}
+        src_key = source_key(entry)
+        watched = is_source_watched(entry)
+        play_params = {
+            "mode": "play",
+            "magnet": entry["magnet"],
+            "label": label,
+            "key": src_key,
+            "url": url,
+        }
         item_url = plugin_url(handle, play_params)
+        ctx = [(
+            "Desmarcar como assistido" if watched else "Marcar como assistido",
+            "RunPlugin(%s)" % plugin_url(handle, {
+                "mode": "mark_watched",
+                "key": src_key,
+                "url": url,
+                "kind": "source",
+            }),
+        )]
+        info_item = dict(info)
+        if episode:
+            # ajuda skins/Kodi a tratar como episodio quando houver codigo SxxExx
+            m_se = re.search(r"S(\d{1,2})E(\d{1,2})", episode, re.I)
+            if m_se:
+                info_item["mediatype"] = "episode"
+                info_item["season"] = int(m_se.group(1))
+                info_item["episode"] = int(m_se.group(2))
+                info_item["tvshowtitle"] = title
         li = make_list_item(label, url=item_url, thumb=poster, poster=poster,
-                            fanart=fanart, info=info, is_folder=False)
-        li.setInfo("video", info)
+                            fanart=fanart, info=info_item, is_folder=False,
+                            watched=watched, context_items=ctx)
         xbmcplugin.addDirectoryItem(handle, item_url, li, isFolder=False)
 
     trailer_id = detail.get("trailer", "")
@@ -871,7 +1120,84 @@ def show_detail(handle, url):
     xbmcplugin.endOfDirectory(handle)
 
 
-def play_magnet(handle, magnet, label=""):
+def _sleep_abort(monitor, seconds):
+    try:
+        if monitor is not None:
+            return bool(monitor.waitForAbort(seconds))
+        xbmc.sleep(int(seconds * 1000))
+    except Exception:
+        pass
+    return False
+
+
+def _wait_and_mark_watched(magnet, params):
+    """Acompanha a reprodução e marca como assistido ao terminar (>=90%)."""
+    if xbmc is None:
+        return
+    try:
+        player = xbmc.Player()
+    except Exception:
+        return
+    try:
+        monitor = xbmc.Monitor()
+    except Exception:
+        monitor = None
+
+    def _is_playing():
+        try:
+            return bool(player.isPlaying())
+        except Exception:
+            return False
+
+    started = False
+    waited = 0
+    while waited < 300:
+        if _is_playing():
+            started = True
+            break
+        if _sleep_abort(monitor, 1):
+            return
+        waited += 1
+    if not started:
+        return
+
+    last_ratio = 0.0
+    elapsed = 0
+    while _is_playing():
+        try:
+            total = player.getTotalTime()
+            if total:
+                last_ratio = player.getTime() / float(total)
+        except Exception:
+            pass
+        if _sleep_abort(monitor, 1):
+            return
+        elapsed += 1
+
+    if last_ratio < 0.9 and not (last_ratio == 0 and elapsed >= 300):
+        return
+
+    key = params.get("key", "") or magnet_hash(magnet)
+    already = is_watched(key)
+    try:
+        set_watched(key, True)
+    except Exception:
+        return
+    sync_title_watched(params.get("url", ""))
+    if not already:
+        notify(ADDON_NAME, "Marcado como assistido")
+    try:
+        refresh = params.get("refresh", "")
+        if refresh:
+            xbmc.executebuiltin("Container.Update(%s,replace)" % refresh)
+        else:
+            xbmc.executebuiltin("Container.Refresh")
+    except Exception:
+        pass
+
+
+def play_magnet(handle, magnet, label="", params=None):
+    params = params or {}
     if not is_elementum_installed():
         notify(ADDON_NAME, "Instale o plugin.video.elementum para assistir.")
         xbmcplugin.endOfDirectory(handle)
@@ -890,6 +1216,7 @@ def play_magnet(handle, magnet, label=""):
     li.setIsFolder(False)
     li.setProperty("IsPlayable", "true")
     xbmcplugin.setResolvedUrl(handle, True, li)
+    _wait_and_mark_watched(magnet, params)
 
 
 # ---------------------------------------------------------------------------
@@ -923,8 +1250,10 @@ def main():
         show_search_prompt(handle)
     elif mode == "detail":
         show_detail(handle, params.get("url", BASE_URL + "/"))
+    elif mode == "mark_watched":
+        mark_watched_action(params)
     elif mode == "play":
-        play_magnet(handle, params.get("magnet", ""), params.get("label", ""))
+        play_magnet(handle, params.get("magnet", ""), params.get("label", ""), params)
     else:
         show_root(handle)
 
