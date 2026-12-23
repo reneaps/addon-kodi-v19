@@ -8,11 +8,24 @@ Elementum (plugin.video.elementum).
 
 Como os links funcionam no site
 --------------------------------
-As páginas de detalhe expõem os links de torrent **diretamente** como
-``<a href="magnet:?xt=urn:btih:...">`` dentro de seções de download
-por tipo de áudio (``xbr-model-download-card``, ex.: "DUAL ÁUDIO",
-"DUBLADO OFICIAL"). Não há redirecionador nem token codificado: basta
-ler o href do magnet.
+As páginas de detalhe expõem os links de torrent dentro de seções de
+download por tipo de áudio (``xbr-model-download-card``, ex.:
+"DUAL ÁUDIO", "DUBLADO OFICIAL", "NACIONAL"), em dois formatos:
+
+- **magnet direto**: ``<a href="magnet:?xt=urn:btih:...">``;
+- **magnet codificado** (``?go=``): o botão aponta para
+  ``https://www.xfilme8.com/?go=p2.<TOKEN>``. O token muda a cada
+  carregamento da página, então ele não pode ser decodificado
+  localmente nem usado como chave estável. Seguindo a cadeia HTTP
+  com sessão (cookies + referer): ``?go=`` redireciona (302) para
+  ``receitas.php?prot=<hex>``, que redireciona via JS para
+  ``formadeganhardinheiro.net/subsnew.php?prot=<mesmo hex>`` — e essa
+  página contém o link ``magnet:`` completo. É isso que
+  ``resolve_go_url()`` faz; os magnets são resolvidos já na abertura
+  do detalhe para que o hash do torrent (chave dos "assistidos") seja
+  estável. Desde o fim de 2026 o site passou a servir ``?go=`` em
+  praticamente todas as páginas, incluindo as que antes eram magnet
+  direto.
 
 O rótulo de cada fonte é montado a partir do contexto na seção:
 
@@ -36,6 +49,20 @@ reprodução, marcando o filme/episódio como assistido automaticamente
 (ao atingir 90% ou mais do vídeo). A marcação manual pelo menu de
 contexto continua disponível.
 
+Informações (TMDB)
+------------------
+Todos os itens carregam tag de vídeo completa (``mediatype``,
+``imdbnumber``, ``tvshowtitle``, ``season``/``episode``, sinopse,
+gêneros, duração, trailer, arte) — ver ``video_info()``,
+``listing_item_info()`` e ``detail_item_info()``. Assim a opção
+"Informações" do menu de contexto do Kodi abre o diálogo de
+informações preenchido e com o Atualizar/Refresh executado pelo
+scraper associado ao conteúdo (metadata.themoviedb.org.python para
+filmes; metadata.tvshows.themoviedb.org.python para séries). O item
+de contexto "Informações (TMDB)" (action ``tmdb_info``) abre o mesmo
+diálogo via ``Dialog().info()`` com os dados completos da página de
+detalhe daquela fonte específica.
+
 Estrutura do site (URLs)
 ------------------------
 - Lançamentos: ``/`` e ``/page/N/``
@@ -46,6 +73,7 @@ Estrutura do site (URLs)
 """
 
 import gzip
+import http.cookiejar
 import json
 import os
 import re
@@ -203,6 +231,85 @@ def magnet_hash(magnet):
     return match.group(1).lower() if match else (magnet or "")
 
 
+def _full_magnets(text):
+    """Magnets completos (com infohash) encontrados num texto/HTML.
+
+    Ignora fragmentos como ``magnet:?xt=urn:btih:`` isolados em arrays
+    de strings de scripts ofuscados (sem o hash logo em seguida).
+    """
+    found = []
+    for candidate in re.findall(r"magnet:\?[^\s\"'<>]+", text or ""):
+        if len(candidate) > 60 \
+                and re.search(r"xt=urn:btih:[A-Za-z0-9]{32,40}(?:&|$)", candidate) \
+                and candidate not in found:
+            found.append(candidate)
+    return found
+
+
+def resolve_go_url(url, max_hops=6):
+    """Resolve um link ``?go=p2.<token>`` do site até o magnet final.
+
+    Cadeia (com cookies de sessão e referer entre os saltos):
+    ``?go=`` --302--> ``receitas.php?prot=...`` --JS window.location-->
+    ``subsnew.php?prot=...``, página que contém o ``magnet:`` completo.
+    Segue também meta-refresh e ``location.replace`` se aparecerem.
+    Retorna "" se a cadeia não levar a um magnet.
+    """
+    if not url:
+        return ""
+    if url.startswith("magnet:?"):
+        return url
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    current = url
+    referer = get_base_url() + "/"
+    visited = set()
+    for _ in range(max_hops):
+        if current in visited:
+            return ""
+        visited.add(current)
+        try:
+            request = urllib.request.Request(
+                current,
+                headers={"User-Agent": USER_AGENT, "Referer": referer},
+            )
+            with opener.open(request, timeout=20) as response:
+                body = response.read().decode("utf-8", "ignore")
+                final_url = response.geturl()
+        except Exception as exc:
+            log("Falha ao resolver link ?go= (%s): %r" % (current[:80], exc))
+            return ""
+        text = unescape(body)
+        magnets = _full_magnets(text)
+        if magnets:
+            return magnets[0]
+        next_url = ""
+        for pattern in (
+                r'http-equiv="refresh" content="[^"]*url=([^"]+)"',
+                r'window\.location(?:\.href)?\s*=\s*"([^"]+)"',
+                r"location\.href\s*=\s*'([^']+)'",
+                r'location\.replace\(\s*"([^"]+)"',
+                r"location\.replace\(\s*'([^']+)'"):
+            match = re.search(pattern, text, re.I)
+            if match:
+                next_url = match.group(1)
+                break
+        if not next_url:
+            return ""
+        next_url = urllib.parse.urljoin(final_url, next_url)
+        if next_url.startswith("magnet:?"):
+            magnets = _full_magnets(next_url)
+            return magnets[0] if magnets else ""
+        referer = final_url
+        current = next_url
+    return ""
+
+
+def _source_key(source):
+    """Chave estável de uma fonte: hash do magnet (ou do ?go= se não resolveu)."""
+    return magnet_hash(source.get("magnet", "")) or magnet_hash(source.get("go_url", ""))
+
+
 def elementum_play_url(magnet):
     """URL pública do Elementum para reproduzir um magnet."""
     return "plugin://%s/play?uri=%s" % (ELEMENTUM_ID, urllib.parse.quote(magnet, safe=""))
@@ -239,6 +346,46 @@ def _dn_episode(dn):
             re.search(r"\d+[ªa]\s*temporada", dn or "", re.I):
         return "Temporada completa"
     return ""
+
+
+def _season_from_title(title, page_url=""):
+    """'Arcanjo Renegado 5ª Temporada' -> (5, 'Arcanjo Renegado').
+
+    Sem marcador de temporada no título, usa o slug da URL
+    (``-5-temporada``) e devolve o título como está.
+    """
+    title_text = (title or "").strip()
+    match = re.search(r"^(.*?)\s+(\d+)[ªº]?\s*Temporada\s*$", title_text, re.I)
+    if match:
+        return int(match.group(2)), match.group(1).strip()
+    slug_match = re.search(r"-(\d+)-temporada/?$",
+                           urllib.parse.urlparse(page_url or "").path or "", re.I)
+    if slug_match:
+        return int(slug_match.group(1)), title_text
+    return 0, title_text
+
+
+def _source_episode_numbers(episode_label, dn):
+    """(season, episode_start, episode_end) de uma fonte de série.
+
+    Prioridade para o rótulo da página ("Episódio 01 ao 05"); depois
+    para o dn do magnet (S05E06-10, S01.E03.E04, pack S03...).
+    Valores 0 quando não aplicável.
+    """
+    match = re.search(r"EPIS[ÓO]DIO\s+(\d+)(?:\s*(?:ao|e|-)\s*(\d+))?",
+                      episode_label or "", re.I)
+    if match:
+        start = int(match.group(1))
+        return 0, start, int(match.group(2) or start)
+    match = re.search(r"S(\d{1,2})[\s.\-]*E0*(\d{1,3})"
+                      r"(?:[\s.\-]*[-eE][\s.\-]*0*(\d{1,3}))?", dn or "", re.I)
+    if match:
+        start = int(match.group(2))
+        return int(match.group(1)), start, int(match.group(3) or start)
+    match = re.search(r"\bS(\d{1,2})(?![\dEe])|(\d+)[ªa]\s*temporada", dn or "", re.I)
+    if match:
+        return int(match.group(1) or match.group(2)), 0, 0
+    return 0, 0, 0
 
 
 # ---------------------------------------------------------------------------
@@ -372,8 +519,14 @@ def _info_fields(page_html):
     return fields
 
 
-def _parse_sources(page_html):
-    """Coleta os magnets das seções de download e monta o rótulo de cada fonte."""
+def _parse_sources(page_html, fallback_label=""):
+    """Coleta as fontes das seções de download e monta o rótulo de cada uma.
+
+    Aceita os dois formatos de link do site: ``magnet:`` direto e o
+    ``?go=p2.<token>`` codificado (resolvido via ``resolve_go_url``;
+    se a resolução falhar, a fonte fica com ``magnet=""`` e o ``?go=``
+    guardado em ``go_url`` para nova tentativa no ``play``).
+    """
     sources = []
     seen = set()
 
@@ -386,7 +539,7 @@ def _parse_sources(page_html):
 
         if episode:
             add(episode)
-        if head:
+        if head and head.lower() != "download":
             add(head.title())
         if p_label:
             add(p_label)
@@ -395,6 +548,8 @@ def _parse_sources(page_html):
         elif not episode:
             add(_dn_episode(dn))
         label = " • ".join(parts)
+        if label.lower() in ("", "download", "torrent") and fallback_label:
+            label = fallback_label
         if xl and not re.search(r"\d+(?:[.,]\d+)?\s*(?:GB|MB)\b", label):
             label = "%s (%s)" % (label, xl) if label else xl
         return label or "Torrent"
@@ -402,18 +557,27 @@ def _parse_sources(page_html):
     sections = re.findall(
         r'<section class="xbr-model-download-card[^>]*>(.*?)</section>', page_html, re.S)
     if not sections:
-        # Layout inesperado: usa todos os magnets da página com rótulo do dn.
+        # Layout inesperado: usa todos os links da página com rótulo do dn.
         sections = [page_html]
 
     for sec in sections:
         head = _clean(_first(r"<h2[^>]*>(.*?)</h2>", sec, re.S))
         anchors = list(re.finditer(
-            r'href="(magnet:[^"]+)"[^>]*>(.*?)</a>', sec, re.S))
+            r'href="([^"]+)"[^>]*>(.*?)</a>', sec, re.S))
         for anchor in anchors:
-            magnet = anchor.group(1)
-            if magnet in seen:
+            href = anchor.group(1)
+            if href.startswith("magnet:?"):
+                go_url = ""
+                magnet = href
+            elif "?go=" in href:
+                go_url = urllib.parse.urljoin(get_base_url() + "/", href)
+                magnet = resolve_go_url(go_url)
+            else:
                 continue
-            seen.add(magnet)
+            dedupe_key = magnet or go_url
+            if dedupe_key in seen:
+                continue
+            seen.add(dedupe_key)
 
             before = sec[:anchor.start()]
             # Rótulo de filme: último <p> de qualidade antes do botão.
@@ -432,7 +596,7 @@ def _parse_sources(page_html):
                 before_text, re.I)
             episode = episodes[-1].lower().strip(" :").capitalize() if episodes else ""
 
-            minfo = magnet_info(magnet)
+            minfo = magnet_info(magnet) if magnet else {"dn": "", "xl": ""}
             dn = minfo["dn"]
             if not episode and not p_label:
                 episode = _dn_episode(dn)
@@ -442,11 +606,16 @@ def _parse_sources(page_html):
                 button = ""
             quality = (button or _dn_quality(dn)).upper()
 
+            src_season, src_episode, src_episode_end = _source_episode_numbers(episode, dn)
             sources.append({
                 "label": build_label(head, p_label, episode, quality, minfo["xl"], dn),
                 "magnet": magnet,
+                "go_url": go_url,
                 "dn": dn,
                 "size": minfo["xl"],
+                "season": src_season,
+                "episode": src_episode,
+                "episode_end": src_episode_end,
             })
     return sources
 
@@ -489,7 +658,7 @@ def parse_detail(page_html, page_url=""):
     if extras:
         plot = (plot + "\n\n" + " • ".join(extras)).strip() if plot else " • ".join(extras)
 
-    sources = _parse_sources(page_html)
+    sources = _parse_sources(page_html, fallback_label=title)
     visible = re.sub(r"<script.*?</script>", " ", page_html, flags=re.S | re.I)
     og_description = _clean(_first(
         r'<meta property="og:description" content="([^"]+)"', page_html))
@@ -499,6 +668,11 @@ def parse_detail(page_html, page_url=""):
         or any(re.search(r"\bS\d{1,2}E\d{1,3}\b", s["dn"], re.I) for s in sources)
         or re.search(r"-\d+-temporada/?$", urllib.parse.urlparse(page_url).path or "", re.I)
     )
+
+    season_num, tvshow_title = _season_from_title(title, page_url)
+    if not is_series:
+        tvshow_title = title
+    trailer_id = _first(r"youtube\.com/embed/([\w-]{6,})", page_html)
 
     return {
         "title": title,
@@ -513,6 +687,14 @@ def parse_detail(page_html, page_url=""):
         "quality": fields.get("Qualidade", ""),
         "is_series": is_series,
         "sources": sources,
+        # IDs e temporada para a tag do ListItem (integração com os
+        # scrapers metadata.themoviedb.org.python / tvshows): o site
+        # expõe o link do IMDb na página de detalhe e o trailer.
+        "imdb_id": _first(r"imdb\.com/title/(tt\d{7,8})", page_html),
+        "trailer": "https://www.youtube.com/watch?v=%s" % trailer_id if trailer_id else "",
+        "originaltitle": fields.get("Título Original", ""),
+        "season": season_num,
+        "tvshowtitle": tvshow_title,
     }
 
 
@@ -718,7 +900,8 @@ def sync_title_watched(detail_url):
     watched = load_watched()
     is_episode = bool(re.search(r"S\d{1,2}E\d{1,2}", sources[0].get("dn", ""), re.I))
     def _source_watched(source):
-        return magnet_hash(source["magnet"]) in watched or source["magnet"] in watched
+        return _source_key(source) in watched or \
+            (source.get("magnet") and source["magnet"] in watched)
 
     if is_episode:
         done = all(_source_watched(source) for source in sources)
@@ -770,6 +953,7 @@ def make_list_item(label, path_url="", thumb="", fanart="", info=None, is_playab
     art = {}
     if thumb:
         art["thumb"] = thumb
+        art["poster"] = thumb
     elif addon_icon():
         art["thumb"] = addon_icon()
     if fanart:
@@ -780,6 +964,13 @@ def make_list_item(label, path_url="", thumb="", fanart="", info=None, is_playab
         item.setProperty("IsPlayable", "true")
     if info:
         item.setInfo("Video", info)
+        # ID único (IMDb) também como uniqueID: é assim que o diálogo
+        # de informações e o Refresh do scraper TMDB casam o título exato.
+        if info.get("imdbnumber") and hasattr(item, "setUniqueIDs"):
+            try:
+                item.setUniqueIDs({"imdb": info["imdbnumber"]})
+            except Exception:
+                pass
     if context_items:
         try:
             item.addContextMenuItems(context_items)
@@ -789,7 +980,8 @@ def make_list_item(label, path_url="", thumb="", fanart="", info=None, is_playab
 
 
 def add_item(handle, label, action, folder=True, thumb="", fanart="", info=None,
-             item_url=None, watched_key="", watched_url="", watched_kind="", **params):
+             item_url=None, watched_key="", watched_url="", watched_kind="",
+             info_context=None, **params):
     # item_url permite apontar o item direto para outro addon (ex.: a URL
     # plugin:// do Elementum); sem ela, usa a URL deste addon com os params.
     url = item_url or build_url(sys.argv[0], action=action, **params)
@@ -797,7 +989,15 @@ def add_item(handle, label, action, folder=True, thumb="", fanart="", info=None,
     # Itens que não são pastas PRECISAM da propriedade IsPlayable: sem ela o
     # Kodi trata o clique como navegação de pasta e ignora o item (o vídeo só
     # toca pelo "Reproduzir" do menu de contexto).
-    context_items = None
+    context_items = []
+    if info_context is not None:
+        # Entrada explícita de informações (TMDB): abre o diálogo de
+        # informações do Kodi com a tag completa deste título; o botão
+        # Atualizar do diálogo usa o scraper metadata.themoviedb.org.python
+        # (filmes) / metadata.tvshows... (séries), associado ao conteúdo.
+        info_ctx_url = build_url(sys.argv[0], action="tmdb_info", **info_context)
+        context_items.append(
+            (get_string(30040, "Informações (TMDB)"), "RunPlugin(%s)" % info_ctx_url))
     if watched_key:
         # Menu de contexto: marcar/desmarcar como assistido (persiste no
         # perfil do addon e recarrega a tela para mostrar/ocultar o [Visto]).
@@ -813,21 +1013,34 @@ def add_item(handle, label, action, folder=True, thumb="", fanart="", info=None,
             kind=watched_kind,
             refresh=current_dir_url(),
         )
-        context_items = [(ctx_label, "RunPlugin(%s)" % ctx_url)]
+        context_items.append((ctx_label, "RunPlugin(%s)" % ctx_url))
         if watched:
             # Nada de "✓" (U+2713) no rótulo: a fonte de vários temas não tem
             # esse glifo e o Kodi mostra um retângulo. Texto puro funciona em
             # qualquer tema; o tick gráfico continua vindo do playcount=1.
             label = "[Visto] " + label
     item = make_list_item(label, url, thumb, fanart, info,
-                          is_playable=not folder, context_items=context_items)
+                          is_playable=not folder,
+                          context_items=context_items or None)
     xbmcplugin.addDirectoryItem(handle, url, item, isFolder=folder)
     return item
 
 
 def video_info(item, title="", plot="", year="", genres=None, duration=0, rating="", poster="",
-               watched=False):
+               watched=False, mediatype="", imdb_id="", trailer="", originaltitle="",
+               season=0, episode=0, tvshowtitle=""):
+    """Infolabels do item.
+
+    ``mediatype``/``imdbnumber``/``season``/``episode``/``tvshowtitle``
+    são o que o Kodi usa para dirigir a opção "Informações" (diálogo
+    de informações do vídeo) e o botão Atualizar/Refresh, que chama o
+    scraper associado ao conteúdo — o metadata.themoviedb.org.python
+    para filmes e o metadata.tvshows.themoviedb.org.python para
+    séries/episódios (busca por IMDb ID exato quando disponível).
+    """
     info = {"title": title or item["title"]}
+    if mediatype:
+        info["mediatype"] = mediatype
     if watched:
         # playcount >= 1 é o sinal padrão que os temas do Kodi usam para
         # exibir o ícone/tick de "assistido" sobre o pôster.
@@ -848,7 +1061,68 @@ def video_info(item, title="", plot="", year="", genres=None, duration=0, rating
             info["rating"] = float(str(rating).replace(",", "."))
         except ValueError:
             pass
+    if imdb_id:
+        info["imdbnumber"] = imdb_id
+    if trailer:
+        info["trailer"] = trailer
+    if originaltitle and originaltitle.lower() != info["title"].lower():
+        info["originaltitle"] = originaltitle
+    if tvshowtitle and mediatype in ("tvshow", "season", "episode"):
+        info["tvshowtitle"] = tvshowtitle
+    if season:
+        info["season"] = int(season)
+    if episode:
+        info["episode"] = int(episode)
     return info
+
+
+def listing_item_info(item, watched=False):
+    """Infolabels de um card de listagem (filme ou temporada/série)."""
+    season_num, tvshow_title = _season_from_title(item["title"])
+    if item.get("is_series"):
+        mediatype = "season" if season_num else "tvshow"
+    else:
+        mediatype = "movie"
+        tvshow_title = ""
+    return video_info(item, title=item["title"], year=item["year"], rating=item["rating"],
+                      watched=watched, mediatype=mediatype, season=season_num,
+                      tvshowtitle=tvshow_title)
+
+
+def detail_item_info(detail, source=None, watched=False):
+    """Infolabels de uma fonte da página de detalhe, por tipo de mídia."""
+    if detail.get("is_series"):
+        season_num = (source or {}).get("season") or detail.get("season", 0)
+        episode_num = (source or {}).get("episode", 0)
+        if episode_num:
+            mediatype = "episode"
+        elif season_num:
+            mediatype = "season"
+        else:
+            mediatype = "tvshow"
+        tvshow_title = detail.get("tvshowtitle") or detail["title"]
+    else:
+        season_num = 0
+        episode_num = 0
+        mediatype = "movie"
+        tvshow_title = ""
+    return video_info(
+        detail,
+        title=detail["title"],
+        plot=detail["plot"],
+        year=detail["year"],
+        genres=detail["genres"],
+        duration=detail["duration"],
+        rating=detail["rating"],
+        watched=watched,
+        mediatype=mediatype,
+        imdb_id=detail.get("imdb_id", ""),
+        trailer=detail.get("trailer", ""),
+        originaltitle=detail.get("originaltitle", ""),
+        season=season_num,
+        episode=episode_num,
+        tvshowtitle=tvshow_title,
+    )
 
 
 def main_menu(handle):
@@ -915,11 +1189,12 @@ def show_listing(handle, path, query_string, page):
         if suffix:
             label = "%s (%s)" % (label, " • ".join(suffix))
         watched = item["url"] in watched_keys
-        info = video_info(item, title=item["title"], year=item["year"], rating=item["rating"],
-                          watched=watched)
+        info = listing_item_info(item, watched=watched)
         add_item(handle, label, "detail", folder=True, thumb=item["poster"],
                  fanart=item["poster"], info=info, url=item["url"],
-                 watched_key=item["url"], watched_kind="title")
+                 watched_key=item["url"], watched_kind="title",
+                 info_context={"url": item["url"], "title": item["title"],
+                               "year": item["year"], "poster": item["poster"]})
 
     if path != "buscar" and has_next_page(page_html, page):
         add_item(handle, get_string(30009, "Próxima página »"), "list", folder=True,
@@ -949,18 +1224,9 @@ def show_detail(handle, url):
     xbmcplugin.setContent(handle, "tvshows" if detail["is_series"] else "videos")
     watched_keys = load_watched()
     for source in detail["sources"]:
-        source_hash = magnet_hash(source["magnet"])
+        source_hash = _source_key(source)
         watched = source_hash in watched_keys or source["magnet"] in watched_keys
-        info = video_info(
-            detail,
-            title=detail["title"],
-            plot=detail["plot"],
-            year=detail["year"],
-            genres=detail["genres"],
-            duration=detail["duration"],
-            rating=detail["rating"],
-            watched=watched,
-        )
+        info = detail_item_info(detail, source, watched=watched)
         add_item(
             handle,
             source["label"],
@@ -969,7 +1235,7 @@ def show_detail(handle, url):
             thumb=detail["poster"],
             fanart=detail["poster"],
             info=info,
-            magnet=source["magnet"],
+            magnet=source["magnet"] or source.get("go_url", ""),
             title=detail["title"],
             poster=detail["poster"],
             key=source_hash,
@@ -978,6 +1244,10 @@ def show_detail(handle, url):
             watched_key=source_hash,
             watched_url=url,
             watched_kind="source",
+            info_context={"url": url, "title": detail["title"], "year": detail["year"],
+                          "poster": detail["poster"],
+                          "magnet": source["magnet"] or source.get("go_url", ""),
+                          "key": source_hash},
         )
     xbmcplugin.endOfDirectory(handle)
 
@@ -1065,6 +1335,10 @@ def play(handle, params):
     title = params.get("title", ["XFilmes"])[0]
     poster = params.get("poster", [""])[0]
     resolved = xbmcgui.ListItem(label=title, path="")
+    if magnet.startswith("http"):
+        # Link ?go= que não pôde ser resolvido na abertura do detalhe:
+        # tenta seguir a cadeia (receitas.php -> subsnew.php) agora.
+        magnet = resolve_go_url(magnet)
     if not magnet.startswith("magnet:?"):
         notify(get_string(30012, "Nenhum link de torrent encontrado nesta página."))
         xbmcplugin.setResolvedUrl(handle, False, resolved)
@@ -1085,6 +1359,84 @@ def play(handle, params):
     # O Kodi passa a reproduzir (via Elementum) enquanto este script
     # continua rodando: é aqui que marcamos como assistido ao terminar.
     _wait_and_mark_watched(magnet, params)
+
+
+def tmdb_info(params):
+    """Abre o diálogo de informações do Kodi para este título.
+
+    Baixa a página de detalhe do site para montar a tag completa
+    (mediatype, IMDb ID, temporada/episódio, sinopse, gêneros,
+    duração, trailer e arte) e chama ``Dialog().info(item)``, que
+    delega para o mesmo caminho da opção "Informações" embutida do
+    Kodi (OnItemInfo) — incluindo o botão Atualizar/Refresh, executado
+    pelo scraper associado ao conteúdo: metadata.themoviedb.org.python
+    para filmes e metadata.tvshows.themoviedb.org.python para
+    séries/episódios (o IMDb ID da tag casa o título exato no TMDB).
+    """
+    detail_url = params.get("url", [""])[0]
+    title_param = params.get("title", [""])[0]
+    year_param = params.get("year", [""])[0]
+    poster_param = params.get("poster", [""])[0]
+    magnet_param = params.get("magnet", [""])[0]
+    key_param = params.get("key", [""])[0]
+
+    detail = None
+    if detail_url:
+        try:
+            detail = parse_detail(fetch_html(detail_url), detail_url)
+        except Exception as exc:
+            log("tmdb_info: falha ao baixar detalhe: %r" % (exc,))
+
+    target_magnet = magnet_param
+    if target_magnet.startswith("http"):
+        target_magnet = resolve_go_url(target_magnet)
+
+    source = None
+    if detail and detail["sources"]:
+        wanted_hash = magnet_hash(target_magnet) if target_magnet else ""
+        for candidate in detail["sources"]:
+            if (wanted_hash and magnet_hash(candidate.get("magnet", "")) == wanted_hash) \
+                    or (key_param and _source_key(candidate) == key_param):
+                source = candidate
+                break
+        if source is None and len(detail["sources"]) == 1:
+            source = detail["sources"][0]
+
+    if detail:
+        watched = is_watched(_source_key(source)) if source else is_watched(detail_url)
+        info = detail_item_info(detail, source, watched=watched)
+        label = detail["title"]
+        poster = detail["poster"] or poster_param
+    else:
+        season_num, tvshow_title = _season_from_title(title_param)
+        info = video_info({"title": title_param}, title=title_param, year=year_param,
+                          mediatype="season" if season_num else "movie",
+                          season=season_num, tvshowtitle=tvshow_title)
+        label = title_param
+        poster = poster_param
+
+    if target_magnet.startswith("magnet:?"):
+        path_url = build_url(sys.argv[0], action="play", magnet=target_magnet,
+                             title=label, poster=poster,
+                             key=key_param or magnet_hash(target_magnet),
+                             url=detail_url, refresh=current_dir_url())
+        is_playable = True
+    elif detail_url:
+        path_url = build_url(sys.argv[0], action="detail", url=detail_url)
+        is_playable = False
+    else:
+        path_url = ""
+        is_playable = False
+
+    item = make_list_item(label, path_url, thumb=poster, fanart=poster, info=info,
+                          is_playable=is_playable)
+    opened = False
+    try:
+        opened = bool(xbmcgui.Dialog().info(item))
+    except Exception as exc:
+        log("tmdb_info: Dialog.info falhou: %r" % (exc,))
+    if not opened:
+        notify(get_string(30041, "Nenhuma informação disponível."))
 
 
 def router():
@@ -1108,6 +1460,8 @@ def router():
             play(handle, params)
         elif action == "mark_watched":
             mark_watched(params)
+        elif action == "tmdb_info":
+            tmdb_info(params)
         elif action == "search":
             keyboard = xbmcgui.Dialog().input(get_string(30008, "Buscar"))
             if keyboard:

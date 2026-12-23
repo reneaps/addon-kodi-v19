@@ -74,3 +74,11 @@ msgstr "Removido dos assistidos"
 msgctxt "#30020"
 msgid "URL do site XFilmes"
 msgstr "URL do site XFilmes"
+
+msgctxt "#30040"
+msgid "Informações (TMDB)"
+msgstr "Informações (TMDB)"
+
+msgctxt "#30041"
+msgid "Nenhuma informação disponível."
+msgstr "Nenhuma informação disponível."

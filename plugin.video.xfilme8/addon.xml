@@ -1,15 +1,17 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="plugin.video.xfilme8" name="XFilmes" version="1.0.0" provider-name="XFilmes (não oficial)">
+<addon id="plugin.video.xfilme8" name="XFilmes" version="1.0.2" provider-name="XFilmes (não oficial)">
   <requires>
     <import addon="xbmc.python" version="3.0.0"/>
     <import addon="plugin.video.elementum" optional="true"/>
+    <import addon="metadata.themoviedb.org.python" optional="true"/>
+    <import addon="metadata.tvshows.themoviedb.org.python" optional="true"/>
   </requires>
   <extension point="xbmc.python.pluginsource" library="main.py">
     <provides>video</provides>
   </extension>
   <extension point="xbmc.addon.metadata">
     <summary lang="pt-BR">Filmes e séries torrent do XFilmes (xfilme8.com), reproduzidos via Elementum.</summary>
-    <description lang="pt-BR">Navegue pelo catálogo do site xfilme8.com (lançamentos, filmes, séries, gêneros, qualidade, Top e busca), abra a página de detalhes e reproduza o torrent escolhido usando o Elementum (plugin.video.elementum), que deve estar instalado e configurado. Os magnets são lidos diretamente dos links da página de detalhes. Addon pessoal não oficial, sem afiliação com o site ou com o projeto Kodi.</description>
+    <description lang="pt-BR">Navegue pelo catálogo do site xfilme8.com (lançamentos, filmes, séries, gêneros, qualidade, Top e busca), abra a página de detalhes e reproduza o torrent escolhido usando o Elementum (plugin.video.elementum), que deve estar instalado e configurado. Os magnets são lidos dos links da página de detalhes — diretos ou codificados (?go=), resolvidos automaticamente. Todos os itens carregam metadados completos (tipo de mídia, IMDb ID, temporada/episódio) para o diálogo de Informações do Kodi, com Atualizar via scraper The Movie Database Python. Addon pessoal não oficial, sem afiliação com o site ou com o projeto Kodi.</description>
     <disclaimer lang="pt-BR">Projeto independente feito para uso pessoal. Use apenas conteúdo ao qual você tenha direito de acesso e respeite a legislação aplicável sobre direitos autorais e o uso de redes P2P na sua região.</disclaimer>
     <platform>all</platform>
     <license>GPL-3.0-or-later</license>

@@ -13,7 +13,7 @@ Addon de vídeo para Kodi (não oficial) que navega no catálogo de
 
 ## Instalação
 
-1. Gere/baixe o ZIP `plugin.video.xfilme8-1.0.0.zip` (a pasta
+1. Gere/baixe o ZIP `plugin.video.xfilme8-1.0.2.zip` (a pasta
    `plugin.video.xfilme8/` já vai compactada dentro dele).
 2. No Kodi: **Add-ons → Instalar a partir de arquivo ZIP** e selecione o arquivo.
 3. Abra **Add-ons → Add-ons de vídeo → XFilmes**.
@@ -29,11 +29,16 @@ Addon de vídeo para Kodi (não oficial) que navega no catálogo de
 - **Detalhes:** de cada título são extraídos pôster, sinopse, ano, gêneros,
   duração, nota IMDb, a ficha técnica do site e todas as fontes das seções
   de download (por tipo de áudio: Dual Áudio, Dublado Oficial, Legenda Fixa…).
-- **Links de torrent:** diferente de outros sites, o XFilmes expõe os
-  magnets **diretamente** nos botões da página de detalhes
-  (`<a href="magnet:?xt=urn:btih:...">`) — não há redirecionador, token
-  codificado nem página de anúncio para contornar. O addon lê o `href`
-  dessas seções e monta o rótulo de cada fonte a partir do contexto:
+- **Links de torrent:** os botões da página de detalhes aparecem em dois
+  formatos. Alguns posts trazem o magnet **direto**
+  (`<a href="magnet:?xt=urn:btih:...">`); outros — hoje praticamente
+  todos — trazem o link **codificado** `?go=p2.<token>`, cujo token muda
+  a cada carregamento da página. Nesses casos o addon segue a cadeia
+  HTTP do próprio site (com cookies de sessão): `?go=` → `receitas.php`
+  → (redirect JS) → `subsnew.php`, página que contém o magnet completo,
+  e usa esse magnet dali em diante (inclusive como chave estável dos
+  "assistidos"). O addon lê os `href` dessas seções e monta o rótulo de
+  cada fonte a partir do contexto:
   em filmes, o `<p>` de qualidade/tamanho que precede o botão
   (ex.: `WEB-DL 1080P [2.98 GB]`, incluindo a versão sem compactação e
   o 4K); em séries, o texto `EPISÓDIO 01 ao 02:` que precede cada botão,
@@ -51,6 +56,27 @@ Addon de vídeo para Kodi (não oficial) que navega no catálogo de
   A reprodução passa pelo `play` do addon (que entrega a URL acima via
   `setResolvedUrl`) para que o fim do vídeo seja acompanhado e o item
   marcado como assistido automaticamente (ver abaixo).
+
+## Informações (TMDB)
+
+Todos os itens de filme, série/temporada e episódio carregam a tag de
+metadados completa do Kodi (`mediatype`, título, ano, sinopse, gêneros,
+duração, nota, arte pôster/fanart e — nas páginas de detalhe — **IMDb
+ID**, título original, trailer do YouTube e temporada/episódio). Com
+isso, a opção **Informações** do menu de contexto do Kodi abre o
+diálogo de informações do vídeo preenchido e com o botão
+**Atualizar/Refresh** ativo, executado pelo scraper associado ao
+conteúdo: **The Movie Database Python**
+(`metadata.themoviedb.org.python`, filmes) e
+`metadata.tvshows.themoviedb.org.python` (séries/episódios) — o IMDb
+ID da tag casa o título exato no TMDB, dispensando busca por nome.
+
+Além disso, todo link de filme/série/episódio ganhou o item de contexto
+**Informações (TMDB)**, que baixa a página de detalhe, monta a tag
+completa daquele título/fonte (para episódios, com temporada e número
+do episódio extraídos do rótulo/`dn` do torrent) e abre o mesmo
+diálogo via `Dialog().info()`. Os scrapers são dependências
+**opcionais**: sem eles, o diálogo mostra os dados do próprio site.
 
 ## Assistidos
 

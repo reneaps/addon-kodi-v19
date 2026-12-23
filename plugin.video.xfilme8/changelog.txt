@@ -1,3 +1,21 @@
+1.0.2
+- Integração com os scrapers The Movie Database Python
+  (metadata.themoviedb.org.python / metadata.tvshows.themoviedb.org.python):
+  todos os itens de filme/série/episódio passam a carregar mediatype,
+  IMDb ID (extraído do link de IMDb da página de detalhe), temporada/
+  episódio, título original e trailer na tag do ListItem, de modo que a
+  opção "Informações" do menu de contexto do Kodi abre o diálogo de
+  informações preenchido e com o Atualizar/Refresh via TMDB. Novo item
+  de contexto "Informações (TMDB)" em todos os links, que abre o mesmo
+  diálogo com os dados completos da página de detalhe.
+
+1.0.1
+- Correção: páginas que servem os links codificados como ?go=p2.<token>
+  (ex.: Arcanjo Renegado 5ª Temporada) retornavam "Nenhum link de torrent
+  encontrado". Agora o addon resolve a cadeia ?go= -> receitas.php ->
+  subsnew.php até o magnet final, mantendo compatibilidade com posts de
+  magnet direto.
+
 1.0.0
 - Versão inicial: catálogo do xfilme8.com (lançamentos, filmes, séries,
   gêneros, qualidade, Top e busca), detalhes com magnets diretos do site
